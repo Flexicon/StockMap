@@ -2,6 +2,11 @@ name = "stockmap"
 workers_dev = false
 compatibility_flags = ["nodejs_compat"]
 
+# Production is only reachable at the custom domain below, which is what the
+# Access hostname policy covers, so the workers.dev route stays disabled.
+# Preview URLs are enabled separately here.
+preview_urls = true
+
 routes = [
   { pattern = "apteki.nerfthis.xyz", custom_domain = true }
 ]
@@ -14,4 +19,14 @@ port = 6277
 binding = "DB"
 database_name = "stockmap"
 database_id = "47b504fa-02a1-4a87-9a70-4687fcf8658f"
+migrations_dir = "./migrations"
+
+[previews]
+
+# Previews never inherit production bindings. Point the preview at its own
+# database so a preview cannot read or write the family's real data.
+[[previews.d1_databases]]
+binding = "DB"
+database_name = "stockmap-preview"
+database_id = "709c0a68-19a4-482d-bc3a-6a43c3eb0bea"
 migrations_dir = "./migrations"
