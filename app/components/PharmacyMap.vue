@@ -16,20 +16,21 @@
     >
       {{ error }}
     </div>
+
+    <div
+      v-if="locationUnavailable"
+      class="absolute bottom-4 left-1/2 -translate-x-1/2 rounded-full bg-[var(--color-surface)]/95 px-4 py-2 text-sm font-bold text-[var(--color-ink-muted)] shadow-lg"
+    >
+      Location unavailable
+    </div>
   </div>
 </template>
 
 <script setup lang="ts">
 import type { MarkerState, Pharmacy } from '~~/shared/types/pharmacy'
 import { getPharmacyMarkerState } from '~~/shared/utils/marker-state'
+import { getCurrentCoordinates, type Coordinates } from '../utils/geolocation'
 import { loadGoogleMaps, type GoogleMapsApi } from '../utils/google-maps'
-
-const POLAND_BOUNDS = {
-  north: 55.2,
-  south: 49.0,
-  west: 14.0,
-  east: 24.5,
-}
 
 const props = defineProps<{
   pharmacies: Pharmacy[]
@@ -45,28 +46,26 @@ const config = useRuntimeConfig()
 const mapEl = ref<HTMLElement | null>(null)
 const loading = ref(true)
 const error = ref<string | null>(null)
+const locationUnavailable = ref(false)
 let map: google.maps.Map | null = null
 let mapsApi: GoogleMapsApi | null = null
 let markers: google.maps.marker.AdvancedMarkerElement[] = []
 let markerPharmacyIds: string[] = []
+let awaitingFallbackFit = false
 
 onMounted(async () => {
+  const locationRequest = requestLocation()
+
   try {
     mapsApi = await loadGoogleMaps(config.public.googleMapsBrowserKey)
     if (!mapEl.value) return
 
     map = new mapsApi.maps.Map(mapEl.value, {
-      center: defaultCenter(),
       clickableIcons: false,
       fullscreenControl: false,
       mapId: config.public.googleMapsMapId,
       mapTypeControl: false,
-      restriction: {
-        latLngBounds: POLAND_BOUNDS,
-        strictBounds: false,
-      },
       streetViewControl: false,
-      zoom: Number(config.public.defaultMapZoom || 13),
     })
 
     emit('ready', map)
@@ -79,19 +78,61 @@ onMounted(async () => {
   finally {
     loading.value = false
   }
+
+  const position = await locationRequest
+  if (!map) return
+
+  if (position) {
+    map.setOptions({ center: position, zoom: mapZoom() })
+    return
+  }
+
+  locationUnavailable.value = true
+  awaitingFallbackFit = true
+  fitToPharmacies()
 })
 
-watch(() => props.pharmacies, renderMarkers, { deep: true })
+watch(() => props.pharmacies, () => {
+  renderMarkers()
+  fitToPharmacies()
+}, { deep: true })
 watch(() => props.selectedId, () => {
   highlightSelected()
   panToSelected()
 })
 
-function defaultCenter(): google.maps.LatLngLiteral {
-  return {
-    lat: Number(config.public.defaultMapLat || 52.2297),
-    lng: Number(config.public.defaultMapLng || 21.0122),
+async function requestLocation(): Promise<Coordinates | null> {
+  try {
+    return await getCurrentCoordinates()
   }
+  catch (err) {
+    console.warn('Geolocation unavailable:', err)
+    return null
+  }
+}
+
+function mapZoom(): number {
+  return Number(config.public.defaultMapZoom || 13)
+}
+
+function fitToPharmacies() {
+  if (!map || !awaitingFallbackFit) return
+
+  const positions = props.pharmacies
+    .map(pharmacyPosition)
+    .filter((position): position is google.maps.LatLngLiteral => position !== null)
+  if (!positions.length) return
+
+  awaitingFallbackFit = false
+
+  if (positions.length === 1) {
+    map.setOptions({ center: positions[0], zoom: mapZoom() })
+    return
+  }
+
+  const bounds = new google.maps.LatLngBounds()
+  positions.forEach(position => bounds.extend(position))
+  map.fitBounds(bounds, 64)
 }
 
 function renderMarkers() {
@@ -104,14 +145,15 @@ function renderMarkers() {
   markerPharmacyIds = []
 
   props.pharmacies.forEach((pharmacy) => {
-    if (typeof pharmacy.cachedLat !== 'number' || typeof pharmacy.cachedLng !== 'number') return
+    const position = pharmacyPosition(pharmacy)
+    if (!position) return
 
     const state = getPharmacyMarkerState(pharmacy)
     const marker = new mapsApi!.marker.AdvancedMarkerElement({
       content: markerContent(state, pharmacy.id === props.selectedId),
       gmpClickable: true,
       map,
-      position: { lat: pharmacy.cachedLat, lng: pharmacy.cachedLng },
+      position,
       title: pharmacy.cachedName ?? 'Pharmacy',
     })
 
@@ -139,9 +181,18 @@ function panToSelected() {
   if (!map || !props.selectedId) return
 
   const pharmacy = props.pharmacies.find(item => item.id === props.selectedId)
-  if (!pharmacy || typeof pharmacy.cachedLat !== 'number' || typeof pharmacy.cachedLng !== 'number') return
+  if (!pharmacy) return
 
-  map.panTo({ lat: pharmacy.cachedLat, lng: pharmacy.cachedLng })
+  const position = pharmacyPosition(pharmacy)
+  if (!position) return
+
+  map.panTo(position)
+}
+
+function pharmacyPosition(pharmacy: Pharmacy): google.maps.LatLngLiteral | null {
+  if (typeof pharmacy.cachedLat !== 'number' || typeof pharmacy.cachedLng !== 'number') return null
+
+  return { lat: pharmacy.cachedLat, lng: pharmacy.cachedLng }
 }
 
 function markerContent(state: MarkerState, selected: boolean): HTMLElement {

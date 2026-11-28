@@ -10,7 +10,7 @@ Cloudflare Access protects the production URL at the edge. The app itself intent
 
 ## What Exists
 
-- Full-screen Google Map centered from environment configuration, with approximate Poland bounds.
+- Full-screen Google Map centered on the user’s current position from browser geolocation, falling back to tracked pharmacy bounds when location is unavailable.
 - Tracked pharmacies rendered as Google Maps advanced markers.
 - Google Places autocomplete restricted to pharmacies in Poland for adding tracked pharmacies.
 - Pharmacy details drawer with name, address, stocked state, recent visit age, recent visits, visit action, stocked toggle, and delete action.
@@ -38,8 +38,6 @@ Required environment variables:
 ```env
 NUXT_PUBLIC_GOOGLE_MAPS_BROWSER_KEY=
 GOOGLE_MAPS_SERVER_KEY=
-DEFAULT_MAP_LAT=
-DEFAULT_MAP_LNG=
 DEFAULT_MAP_ZOOM=14
 ```
 
@@ -73,10 +71,6 @@ Do not add these unless the actual workflow needs them:
 - Analytics dashboards.
 
 ## Possible Future Improvements
-
-### City Setup
-
-If configured map defaults become painful, add a small setup/settings flow for choosing the default town through Google Places and persisting it.
 
 ### Nearby Discovery
 
