@@ -18,10 +18,19 @@
     </div>
 
     <div
-      v-if="locationUnavailable"
-      class="absolute bottom-4 left-1/2 -translate-x-1/2 rounded-full bg-[var(--color-surface)]/95 px-4 py-2 text-sm font-bold text-[var(--color-ink-muted)] shadow-lg"
+      v-if="!error && locationStatus !== 'located'"
+      class="absolute bottom-4 left-1/2 flex max-w-[calc(100%-2rem)] -translate-x-1/2 items-center gap-3 rounded-full bg-[var(--color-surface)]/95 px-4 py-2 text-sm font-bold text-[var(--color-ink-muted)] shadow-lg"
     >
-      Location unavailable
+      <span>{{ locationStatus === 'locating' ? 'Finding location…' : 'Location unavailable' }}</span>
+      <button
+        v-if="locationStatus === 'locating'"
+        class="shrink-0 underline decoration-2 underline-offset-2"
+        type="button"
+        aria-label="Continue without location"
+        @click="skipLocation"
+      >
+        Skip
+      </button>
     </div>
   </div>
 </template>
@@ -29,8 +38,10 @@
 <script setup lang="ts">
 import type { MarkerState, Pharmacy } from '~~/shared/types/pharmacy'
 import { getPharmacyMarkerState } from '~~/shared/utils/marker-state'
-import { getCurrentCoordinates, type Coordinates } from '../utils/geolocation'
+import { getCurrentCoordinates, GEOLOCATION_DEADLINE_MS, type Coordinates } from '../utils/geolocation'
 import { loadGoogleMaps, type GoogleMapsApi } from '../utils/google-maps'
+
+const MAP_FIT_PADDING = 64
 
 const props = defineProps<{
   pharmacies: Pharmacy[]
@@ -46,15 +57,19 @@ const config = useRuntimeConfig()
 const mapEl = ref<HTMLElement | null>(null)
 const loading = ref(true)
 const error = ref<string | null>(null)
-const locationUnavailable = ref(false)
+const locationStatus = ref<'locating' | 'located' | 'unavailable'>('locating')
 let map: google.maps.Map | null = null
 let mapsApi: GoogleMapsApi | null = null
 let markers: google.maps.marker.AdvancedMarkerElement[] = []
 let markerPharmacyIds: string[] = []
-let awaitingFallbackFit = false
+let locationPosition: Coordinates | null = null
+let locationSkipped = false
+let mapInteracted = false
+let awaitingInitialView = true
+let locationDeadline: ReturnType<typeof setTimeout> | null = null
 
 onMounted(async () => {
-  const locationRequest = requestLocation()
+  startLocation()
 
   try {
     mapsApi = await loadGoogleMaps(config.public.googleMapsBrowserKey)
@@ -67,9 +82,14 @@ onMounted(async () => {
       mapTypeControl: false,
       streetViewControl: false,
     })
+    map.addListener('dragstart', () => {
+      mapInteracted = true
+    })
 
     emit('ready', map)
     renderMarkers()
+    applyLocation()
+    fitToPharmacies()
   }
   catch (err) {
     console.error('Map load failure:', err)
@@ -78,19 +98,9 @@ onMounted(async () => {
   finally {
     loading.value = false
   }
-
-  const position = await locationRequest
-  if (!map) return
-
-  if (position) {
-    map.setOptions({ center: position, zoom: mapZoom() })
-    return
-  }
-
-  locationUnavailable.value = true
-  awaitingFallbackFit = true
-  fitToPharmacies()
 })
+
+onBeforeUnmount(clearLocationDeadline)
 
 watch(() => props.pharmacies, () => {
   renderMarkers()
@@ -101,14 +111,53 @@ watch(() => props.selectedId, () => {
   panToSelected()
 })
 
-async function requestLocation(): Promise<Coordinates | null> {
-  try {
-    return await getCurrentCoordinates()
-  }
-  catch (err) {
-    console.warn('Geolocation unavailable:', err)
-    return null
-  }
+function startLocation() {
+  locationDeadline = setTimeout(() => {
+    locationDeadline = null
+    if (locationStatus.value !== 'locating') return
+
+    locationStatus.value = 'unavailable'
+    fitToPharmacies()
+  }, GEOLOCATION_DEADLINE_MS)
+
+  getCurrentCoordinates().then(
+    (position) => {
+      clearLocationDeadline()
+      locationPosition = position
+      applyLocation()
+    },
+    (err) => {
+      clearLocationDeadline()
+      console.warn('Geolocation unavailable:', err)
+      locationStatus.value = 'unavailable'
+      fitToPharmacies()
+    },
+  )
+}
+
+function applyLocation() {
+  if (!map || !locationPosition || locationSkipped) return
+
+  locationStatus.value = 'located'
+  awaitingInitialView = false
+
+  if (mapInteracted) return
+
+  map.setOptions({ center: locationPosition, zoom: mapZoom() })
+}
+
+function skipLocation() {
+  locationSkipped = true
+  locationStatus.value = 'unavailable'
+  clearLocationDeadline()
+  fitToPharmacies()
+}
+
+function clearLocationDeadline() {
+  if (locationDeadline === null) return
+
+  clearTimeout(locationDeadline)
+  locationDeadline = null
 }
 
 function mapZoom(): number {
@@ -116,23 +165,30 @@ function mapZoom(): number {
 }
 
 function fitToPharmacies() {
-  if (!map || !awaitingFallbackFit) return
+  if (!map || !awaitingInitialView || mapInteracted) return
 
   const positions = props.pharmacies
     .map(pharmacyPosition)
     .filter((position): position is google.maps.LatLngLiteral => position !== null)
   if (!positions.length) return
 
-  awaitingFallbackFit = false
+  awaitingInitialView = false
 
   if (positions.length === 1) {
     map.setOptions({ center: positions[0], zoom: mapZoom() })
     return
   }
 
-  const bounds = new google.maps.LatLngBounds()
-  positions.forEach(position => bounds.extend(position))
-  map.fitBounds(bounds, 64)
+  map.fitBounds(boundsFor(positions), MAP_FIT_PADDING)
+}
+
+function boundsFor(positions: google.maps.LatLngLiteral[]): google.maps.LatLngBoundsLiteral {
+  return {
+    north: Math.max(...positions.map(position => position.lat)),
+    south: Math.min(...positions.map(position => position.lat)),
+    east: Math.max(...positions.map(position => position.lng)),
+    west: Math.min(...positions.map(position => position.lng)),
+  }
 }
 
 function renderMarkers() {

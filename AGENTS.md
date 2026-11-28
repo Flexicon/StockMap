@@ -122,6 +122,7 @@ Avoid:
 - Use Google Maps for rendering the map.
 - Center the map on the user’s current position from browser geolocation.
   Do not add configured or hardcoded default map coordinates.
+  An unanswered permission prompt must not block the map: show a locating status with a skip action and apply the pharmacy fallback after the app-level deadline.
   If location is unavailable, fall back to the bounds of tracked pharmacies.
 - Use Google Places only to add/import pharmacies to the tracked list.
 - Do not auto-fetch pharmacies when the user pans or zooms.

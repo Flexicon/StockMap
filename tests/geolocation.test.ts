@@ -31,7 +31,7 @@ describe('getCurrentCoordinates', () => {
     expect(getCurrentPosition).toHaveBeenCalledWith(
       expect.any(Function),
       expect.any(Function),
-      { enableHighAccuracy: false, maximumAge: 60_000, timeout: 10_000 },
+      { enableHighAccuracy: false, maximumAge: 0, timeout: 10_000 },
     )
   })
 
