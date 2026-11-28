@@ -49,6 +49,8 @@ Use `npm run dev` for local Nuxt development.
 
 The dev server is configured for `0.0.0.0:6277`, so it can be reached from other devices on the LAN at `http://<machine-ip>:6277`.
 
+Browser geolocation requires a secure context, so the map can only center on the device location over `localhost` or HTTPS. Plain-HTTP LAN access falls back to tracked pharmacy bounds.
+
 Use Node `24.18.0` as declared in `mise.toml`.
 
 Run checks with:
@@ -70,12 +72,10 @@ Required environment variables:
 ```env
 NUXT_PUBLIC_GOOGLE_MAPS_BROWSER_KEY=
 GOOGLE_MAPS_SERVER_KEY=
-DEFAULT_MAP_LAT=
-DEFAULT_MAP_LNG=
 DEFAULT_MAP_ZOOM=14
 ```
 
-`NUXT_PUBLIC_GOOGLE_MAPS_BROWSER_KEY` powers the browser map and Places autocomplete. `GOOGLE_MAPS_SERVER_KEY` powers the server-side Place details fallback.
+`NUXT_PUBLIC_GOOGLE_MAPS_BROWSER_KEY` powers the browser map and Places autocomplete. `GOOGLE_MAPS_SERVER_KEY` powers the server-side Place details fallback. `DEFAULT_MAP_ZOOM` is the zoom level used once the map centers on the user.
 
 D1 migration scripts in `package.json` assume the D1 database name is `stockmap`.
 
@@ -120,6 +120,11 @@ Avoid:
 ## Map And Places Rules
 
 - Use Google Maps for rendering the map.
+- Center the map on the user’s current position from browser geolocation.
+  Do not add configured or hardcoded default map coordinates.
+  An unanswered permission prompt must not block the map: show a locating status with a skip action and apply the pharmacy fallback after the app-level deadline.
+  If location is unavailable, fall back to the bounds of tracked pharmacies.
+  Once the user pans or selects a pharmacy, a late location fix must not move the camera.
 - Use Google Places only to add/import pharmacies to the tracked list.
 - Do not auto-fetch pharmacies when the user pans or zooms.
 - The canonical external identifier is `google_place_id`.

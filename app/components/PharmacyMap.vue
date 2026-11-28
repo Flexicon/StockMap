@@ -16,20 +16,32 @@
     >
       {{ error }}
     </div>
+
+    <div
+      v-if="!error && locationStatus !== 'located'"
+      class="absolute bottom-4 left-1/2 flex max-w-[calc(100%-2rem)] -translate-x-1/2 items-center gap-3 rounded-full bg-[var(--color-surface)]/95 px-4 py-2 text-sm font-bold text-[var(--color-ink-muted)] shadow-lg"
+    >
+      <span>{{ locationStatus === 'locating' ? 'Finding location…' : 'Location unavailable' }}</span>
+      <button
+        v-if="locationStatus === 'locating'"
+        class="shrink-0 underline decoration-2 underline-offset-2"
+        type="button"
+        aria-label="Continue without location"
+        @click="skipLocation"
+      >
+        Skip
+      </button>
+    </div>
   </div>
 </template>
 
 <script setup lang="ts">
 import type { MarkerState, Pharmacy } from '~~/shared/types/pharmacy'
 import { getPharmacyMarkerState } from '~~/shared/utils/marker-state'
+import { getCurrentCoordinates, GEOLOCATION_DEADLINE_MS, type Coordinates } from '../utils/geolocation'
 import { loadGoogleMaps, type GoogleMapsApi } from '../utils/google-maps'
 
-const POLAND_BOUNDS = {
-  north: 55.2,
-  south: 49.0,
-  west: 14.0,
-  east: 24.5,
-}
+const MAP_FIT_PADDING = 64
 
 const props = defineProps<{
   pharmacies: Pharmacy[]
@@ -45,32 +57,40 @@ const config = useRuntimeConfig()
 const mapEl = ref<HTMLElement | null>(null)
 const loading = ref(true)
 const error = ref<string | null>(null)
+const locationStatus = ref<'locating' | 'located' | 'unavailable'>('locating')
 let map: google.maps.Map | null = null
 let mapsApi: GoogleMapsApi | null = null
 let markers: google.maps.marker.AdvancedMarkerElement[] = []
 let markerPharmacyIds: string[] = []
+let locationPosition: Coordinates | null = null
+let locationSkipped = false
+// A user pan or pharmacy selection owns the camera, so a late location fix cannot move it.
+let cameraClaimed = false
+let awaitingInitialView = true
+let locationDeadline: ReturnType<typeof setTimeout> | null = null
 
 onMounted(async () => {
+  startLocation()
+
   try {
     mapsApi = await loadGoogleMaps(config.public.googleMapsBrowserKey)
     if (!mapEl.value) return
 
     map = new mapsApi.maps.Map(mapEl.value, {
-      center: defaultCenter(),
       clickableIcons: false,
       fullscreenControl: false,
       mapId: config.public.googleMapsMapId,
       mapTypeControl: false,
-      restriction: {
-        latLngBounds: POLAND_BOUNDS,
-        strictBounds: false,
-      },
       streetViewControl: false,
-      zoom: Number(config.public.defaultMapZoom || 13),
+    })
+    map.addListener('dragstart', () => {
+      cameraClaimed = true
     })
 
     emit('ready', map)
     renderMarkers()
+    applyLocation()
+    fitToPharmacies()
   }
   catch (err) {
     console.error('Map load failure:', err)
@@ -81,16 +101,94 @@ onMounted(async () => {
   }
 })
 
-watch(() => props.pharmacies, renderMarkers, { deep: true })
+onBeforeUnmount(clearLocationDeadline)
+
+watch(() => props.pharmacies, () => {
+  renderMarkers()
+  fitToPharmacies()
+}, { deep: true })
 watch(() => props.selectedId, () => {
   highlightSelected()
   panToSelected()
 })
 
-function defaultCenter(): google.maps.LatLngLiteral {
+function startLocation() {
+  locationDeadline = setTimeout(() => {
+    locationDeadline = null
+    if (locationStatus.value !== 'locating') return
+
+    locationStatus.value = 'unavailable'
+    fitToPharmacies()
+  }, GEOLOCATION_DEADLINE_MS)
+
+  getCurrentCoordinates().then(
+    (position) => {
+      clearLocationDeadline()
+      locationPosition = position
+      applyLocation()
+    },
+    (err) => {
+      clearLocationDeadline()
+      console.warn('Geolocation unavailable:', err)
+      locationStatus.value = 'unavailable'
+      fitToPharmacies()
+    },
+  )
+}
+
+function applyLocation() {
+  if (!map || !locationPosition || locationSkipped) return
+
+  locationStatus.value = 'located'
+  awaitingInitialView = false
+
+  if (cameraClaimed) return
+
+  map.setOptions({ center: locationPosition, zoom: mapZoom() })
+}
+
+function skipLocation() {
+  locationSkipped = true
+  locationStatus.value = 'unavailable'
+  clearLocationDeadline()
+  fitToPharmacies()
+}
+
+function clearLocationDeadline() {
+  if (locationDeadline === null) return
+
+  clearTimeout(locationDeadline)
+  locationDeadline = null
+}
+
+function mapZoom(): number {
+  return Number(config.public.defaultMapZoom || 13)
+}
+
+function fitToPharmacies() {
+  if (!map || !awaitingInitialView || cameraClaimed) return
+
+  const positions = props.pharmacies
+    .map(pharmacyPosition)
+    .filter((position): position is google.maps.LatLngLiteral => position !== null)
+  if (!positions.length) return
+
+  awaitingInitialView = false
+
+  if (positions.length === 1) {
+    map.setOptions({ center: positions[0], zoom: mapZoom() })
+    return
+  }
+
+  map.fitBounds(boundsFor(positions), MAP_FIT_PADDING)
+}
+
+function boundsFor(positions: google.maps.LatLngLiteral[]): google.maps.LatLngBoundsLiteral {
   return {
-    lat: Number(config.public.defaultMapLat || 52.2297),
-    lng: Number(config.public.defaultMapLng || 21.0122),
+    north: Math.max(...positions.map(position => position.lat)),
+    south: Math.min(...positions.map(position => position.lat)),
+    east: Math.max(...positions.map(position => position.lng)),
+    west: Math.min(...positions.map(position => position.lng)),
   }
 }
 
@@ -104,14 +202,15 @@ function renderMarkers() {
   markerPharmacyIds = []
 
   props.pharmacies.forEach((pharmacy) => {
-    if (typeof pharmacy.cachedLat !== 'number' || typeof pharmacy.cachedLng !== 'number') return
+    const position = pharmacyPosition(pharmacy)
+    if (!position) return
 
     const state = getPharmacyMarkerState(pharmacy)
     const marker = new mapsApi!.marker.AdvancedMarkerElement({
       content: markerContent(state, pharmacy.id === props.selectedId),
       gmpClickable: true,
       map,
-      position: { lat: pharmacy.cachedLat, lng: pharmacy.cachedLng },
+      position,
       title: pharmacy.cachedName ?? 'Pharmacy',
     })
 
@@ -139,9 +238,19 @@ function panToSelected() {
   if (!map || !props.selectedId) return
 
   const pharmacy = props.pharmacies.find(item => item.id === props.selectedId)
-  if (!pharmacy || typeof pharmacy.cachedLat !== 'number' || typeof pharmacy.cachedLng !== 'number') return
+  if (!pharmacy) return
 
-  map.panTo({ lat: pharmacy.cachedLat, lng: pharmacy.cachedLng })
+  const position = pharmacyPosition(pharmacy)
+  if (!position) return
+
+  cameraClaimed = true
+  map.panTo(position)
+}
+
+function pharmacyPosition(pharmacy: Pharmacy): google.maps.LatLngLiteral | null {
+  if (typeof pharmacy.cachedLat !== 'number' || typeof pharmacy.cachedLng !== 'number') return null
+
+  return { lat: pharmacy.cachedLat, lng: pharmacy.cachedLng }
 }
 
 function markerContent(state: MarkerState, selected: boolean): HTMLElement {
