@@ -124,6 +124,7 @@ Avoid:
   Do not add configured or hardcoded default map coordinates.
   An unanswered permission prompt must not block the map: show a locating status with a skip action and apply the pharmacy fallback after the app-level deadline.
   If location is unavailable, fall back to the bounds of tracked pharmacies.
+  Once the user pans or selects a pharmacy, a late location fix must not move the camera.
 - Use Google Places only to add/import pharmacies to the tracked list.
 - Do not auto-fetch pharmacies when the user pans or zooms.
 - The canonical external identifier is `google_place_id`.

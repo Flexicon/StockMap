@@ -192,4 +192,33 @@ describe('PharmacyMap location handling', () => {
     })
     expect(wrapper.text()).not.toContain('Location unavailable')
   })
+
+  it('keeps the camera on a selected pharmacy when a late fix arrives', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    let resolveLocation: (position: Coordinates) => void = () => {}
+    mocks.getCurrentCoordinates.mockReturnValue(new Promise((resolve) => {
+      resolveLocation = resolve
+    }))
+
+    const wrapper = await mountSuspended(PharmacyMap, {
+      props: {
+        pharmacies: [makePharmacy()],
+        selectedId: null,
+      },
+    })
+    await settle()
+
+    await wrapper.setProps({ selectedId: 'pharmacy-1' })
+    await settle()
+
+    expect(mocks.map.panTo).toHaveBeenCalledWith({ lat: 52.2297, lng: 21.0122 })
+    const cameraCalls = mocks.map.setOptions.mock.calls.length
+
+    resolveLocation({ lat: 51.1079, lng: 17.0385 })
+    await settle()
+
+    expect(mocks.map.setOptions).toHaveBeenCalledTimes(cameraCalls)
+    expect(mocks.map.panTo).toHaveBeenLastCalledWith({ lat: 52.2297, lng: 21.0122 })
+    expect(wrapper.text()).not.toContain('Location unavailable')
+  })
 })

@@ -64,7 +64,8 @@ let markers: google.maps.marker.AdvancedMarkerElement[] = []
 let markerPharmacyIds: string[] = []
 let locationPosition: Coordinates | null = null
 let locationSkipped = false
-let mapInteracted = false
+// A user pan or pharmacy selection owns the camera, so a late location fix cannot move it.
+let cameraClaimed = false
 let awaitingInitialView = true
 let locationDeadline: ReturnType<typeof setTimeout> | null = null
 
@@ -83,7 +84,7 @@ onMounted(async () => {
       streetViewControl: false,
     })
     map.addListener('dragstart', () => {
-      mapInteracted = true
+      cameraClaimed = true
     })
 
     emit('ready', map)
@@ -141,7 +142,7 @@ function applyLocation() {
   locationStatus.value = 'located'
   awaitingInitialView = false
 
-  if (mapInteracted) return
+  if (cameraClaimed) return
 
   map.setOptions({ center: locationPosition, zoom: mapZoom() })
 }
@@ -165,7 +166,7 @@ function mapZoom(): number {
 }
 
 function fitToPharmacies() {
-  if (!map || !awaitingInitialView || mapInteracted) return
+  if (!map || !awaitingInitialView || cameraClaimed) return
 
   const positions = props.pharmacies
     .map(pharmacyPosition)
@@ -242,6 +243,7 @@ function panToSelected() {
   const position = pharmacyPosition(pharmacy)
   if (!position) return
 
+  cameraClaimed = true
   map.panTo(position)
 }
 
