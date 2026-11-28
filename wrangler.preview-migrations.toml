@@ -1,0 +1,10 @@
+# Migrations for the shared preview database.
+#
+# `wrangler d1 migrations apply` reads top-level d1_databases, so the preview
+# database has to be declared here as well as under `previews` in wrangler.toml.
+# Keep database_name and database_id identical in both files.
+[[d1_databases]]
+binding = "PREVIEW_DB"
+database_name = "stockmap-preview"
+database_id = "709c0a68-19a4-482d-bc3a-6a43c3eb0bea"
+migrations_dir = "./migrations"

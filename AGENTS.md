@@ -65,6 +65,12 @@ Run tests only with:
 npm run test
 ```
 
+## Preview Deployments
+
+Pull request previews are built by Cloudflare Workers Builds, not GitHub Actions. The repository only supplies what `wrangler preview` needs: the `previews` block and `preview_urls` in `wrangler.toml`.
+
+Previews never inherit production bindings. The preview `DB` binding points at the `stockmap-preview` database, never production `stockmap`, so a preview cannot touch the family's data. Cloudflare Access covers preview URLs too; do not weaken that with application-level auth.
+
 ## Configuration
 
 Required environment variables:
